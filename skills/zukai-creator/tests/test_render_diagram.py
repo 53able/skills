@@ -55,6 +55,7 @@ class RenderTests(unittest.TestCase):
         for w in (800, 700):
             result = self.invoke("--width", str(w))
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"scale {w / 400:.2f}", result.stdout)
             for name, size in [("full.png", w), ("small.png", w // 2)]:
                 png = (self.dest / name).read_bytes()
                 self.assertEqual(struct.unpack(">II", png[16:24]), (size, size // 2))
@@ -67,6 +68,7 @@ class RenderTests(unittest.TestCase):
         self.source.write_text("flowchart LR\nA --> B")
         result = self.invoke("--width", "800")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"scale [\d.]+, text [\d.]+px")
         dest = self.source.with_suffix(".mmd.preview")
         for name in ("diagram.svg", "full.png", "small.png"):
             self.assertGreater((dest / name).stat().st_size, 0)

@@ -31,7 +31,13 @@ def dimensions(svg, width):
         raise ValueError("Invalid viewBox")
     if not 2 <= width <= 4096 or not 2 <= width * h / w <= 8192:
         raise ValueError("Choose a width giving 2–4096 × 2–8192 pixels")
-    return width, round(width * h / w)
+    return width, round(width * h / w), width / w
+
+
+def mermaid_text(svg, scale):
+    """Describe the displayed size of Mermaid's base text, which varies by version."""
+    match = re.search(r"<style>#[\w-]+\{[^}]*font-size:([\d.]+)px", svg.read_text(encoding="utf-8"))
+    return f", text {float(match[1]) * scale:.1f}px" if match else ""
 
 
 def chrome():
@@ -79,7 +85,8 @@ def render(source, width):
             run(["mmdc", "-p", str(config), "-i", str(source.absolute()), "-o", str(svg)])
         elif source.suffix.lower() != ".svg":
             raise ValueError("Expected .svg or .mmd")
-        w, h = dimensions(svg, width)
+        w, h, scale = dimensions(svg, width)
+        text = mermaid_text(svg, scale) if svg != source else ""
         image = base64.b64encode(svg.read_bytes()).decode("ascii")
         browser = chrome()
         for name, a, b in [("full.png", w, h), ("small.png", w // 2, h // 2)]:
@@ -91,7 +98,7 @@ def render(source, width):
             svg.replace(dest / "diagram.svg")
         for name in ("full.png", "small.png"):
             (work / name).replace(dest / name)
-        print(f"{Path(browser).name}: {dest}/full.png {w}x{h}, {dest}/small.png {w//2}x{h//2}")
+        print(f"{Path(browser).name}: {dest}/full.png {w}x{h}, {dest}/small.png {w//2}x{h//2}, scale {scale:.2f}{text}")
 
 
 if __name__ == "__main__":
