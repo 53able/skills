@@ -1,3 +1,4 @@
+%%{init: {"themeVariables": {"edgeLabelBackground": "#ffffff"}, "flowchart": {"wrappingWidth": 600, "nodeSpacing": 24, "padding": 10}}}%%
 flowchart TD
     accTitle: キャッシュのヒットとミス
     accDescr: データ要求後にキャッシュを確認する。ヒットならキャッシュのデータを返す。ミスなら保存元から取得し、キャッシュに保存してから返す。
@@ -7,3 +8,4 @@ flowchart TD
     check -->|ない：ミス| fetch["保存元から<br/>取得"]
     fetch -->|保存する| store["キャッシュに保存"]
     store -->|返す| reply
+  linkStyle default color:#333333

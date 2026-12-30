@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: declines-diagram-for-plain-list
+expected_outcome: |
+  項目間に順序・包含・比較などの関係がなく、図にしても情報が増えないため、箇条書きまたは表を勧め、その理由を説明する。関係を捏造した図（矢印でつないだフローなど）を作らない。入力にない持ち物や注意事項を足さない。
