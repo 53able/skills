@@ -9,14 +9,16 @@
 
 ## Mermaid の配置・構文
 
-ノードIDは英数字、記号入りのラベルは引用符で囲む。長いラベルは `<br/>` で区切り、条件は辺に置く。
+ノードIDは `n1` のような英数字（`call`、`end` などの予約語は構文エラーになる）、記号入りのラベルは引用符で囲む。長いラベルは `<br/>` で区切り、条件は辺に置く。flowchart の `wrappingWidth` を広げないと、`<br/>` で区切った行も途中で折り返される。線のラベルの背景を白にするときは文字色も `linkStyle` で指定する。背景だけだと、暗いテーマで文字が読めなくなる。
 
 ```mermaid
+%%{init: {"themeVariables": {"edgeLabelBackground": "#ffffff"}, "flowchart": {"wrappingWidth": 400}}}%%
 flowchart TD
   accTitle: データの取得先
   accDescr: キャッシュにあればその値を返し、なければ保存元から取得する。
   A{"キャッシュにある？"} -->|ある| B["値を返す"]
   A -->|ない| C["保存元から取得"]
+  linkStyle default color:#333333
 ```
 
 ## 描画に失敗したら

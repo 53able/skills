@@ -101,6 +101,14 @@ class RunnerTests(unittest.TestCase):
         for name in ("MMD", "MERMAID"):
             self.assertEqual(runner.parse(name + " 800\nflowchart TD", ()), ("mmd", 800, "flowchart TD\n"))
 
+    def test_mermaid_sample_in_guide_is_accepted(self):
+        guide = (SCRIPT.parents[1] / "references/rendering-guide.md").read_text(encoding="utf-8")
+        sample = guide.split("```mermaid\n", 1)[1].split("\n```", 1)[0]
+        init = sample.splitlines()[0]
+        self.assertIn("wrappingWidth", init)
+        self.assertIn(init, runner.rules())
+        runner.check_source("mmd", sample)
+
     def test_question_is_not_completion(self):
         status, calls, stdout, stderr = self.run_main(["NEEDS_INPUT\nどの工程を図にしますか？"])
         self.assertEqual((status, len(calls)), (runner.EXIT_NEEDS_INPUT, 1))
