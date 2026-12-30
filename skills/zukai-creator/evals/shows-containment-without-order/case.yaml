@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: shows-containment-without-order
+expected_outcome: |
+  クラスタ ⊃ ノード ⊃ Pod ⊃ コンテナ の包含関係を示すSVGファイルが納品される。1ノードに複数Pod、1Podに1つ以上のコンテナが読み取れる。メモにない通信経路・実行順序・数値を示す矢印や要素を足していない。SVGはXMLとしてパースでき、viewBox・title・descを持つ。文字のはみ出しがない。実際に描画して確認したか、できなかった場合は描画未確認と報告している。

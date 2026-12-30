@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: branches-on-severity-from-runbook
+expected_outcome: |
+  手順書の重大度（高・中・低）による対応の分岐を示す完成図ファイル（.svg または .mmd）が納品される。判定に迷う場合は高として扱うこと、振り返りは高と中だけであることが図または注記から読み取れる。手順書にない所要時間・期限・連絡先などを足していない。実際に描画して確認したか、できなかった場合は描画未確認と報告している。
+context:
+  scaffold_script: place-files.sh
