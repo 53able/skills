@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: fits-four-branches-from-return-policy
+expected_outcome: |
+  返品の理由（初期不良・商品違い・お客様都合・対象外）による対応の分岐を示す完成図ファイル（.svg または .mmd）が納品される。4つの分岐があっても幅800pxで読める。順序の記載がない作業を手順の途中に入れず、台帳への記入は交換または返金をした場合だけと分かる。ルールにない期限や手順を足していない。
+context:
+  scaffold_script: place-files.sh
