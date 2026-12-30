@@ -55,7 +55,8 @@ class RenderTests(unittest.TestCase):
         for w in (800, 700):
             result = self.invoke("--width", str(w))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(f"scale {w / 400:.2f}", result.stdout)
+            self.assertIn(f"(scale {w / 400:.2f})", result.stdout)
+            self.assertIn(f"(scale {w / 800:.2f})", result.stdout)
             for name, size in [("full.png", w), ("small.png", w // 2)]:
                 png = (self.dest / name).read_bytes()
                 self.assertEqual(struct.unpack(">II", png[16:24]), (size, size // 2))
@@ -65,10 +66,13 @@ class RenderTests(unittest.TestCase):
     @unittest.skipUnless(BROWSER and shutil.which("mmdc"), "Chrome and mmdc required")
     def test_mermaid_export(self):
         self.source = self.source.with_suffix(".mmd")
-        self.source.write_text("flowchart LR\nA --> B")
+        self.source.write_text("flowchart TD\nA --> B --> C")
         result = self.invoke("--width", "800")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"scale [\d.]+, text [\d.]+px")
+        # A narrow diagram keeps the page width instead of being enlarged.
+        self.assertIn("full.png 800x", result.stdout)
+        self.assertIn("small.png 400x", result.stdout)
+        self.assertRegex(result.stdout, r"full\.png 800x\d+ \(scale 1\.0\d, text [\d.]+px\)")  # never enlarged
         dest = self.source.with_suffix(".mmd.preview")
         for name in ("diagram.svg", "full.png", "small.png"):
             self.assertGreater((dest / name).stat().st_size, 0)

@@ -34,6 +34,10 @@ def dimensions(svg, width):
     return width, round(width * h / w), width / w
 
 
+def natural_width(svg):
+    return math.ceil(float(re.split(r"[\s,]+", ET.parse(svg).getroot().get("viewBox").strip())[2]))
+
+
 def mermaid_text(svg, scale):
     """Describe the displayed size of Mermaid's base text, which varies by version."""
     match = re.search(r"<style>#[\w-]+\{[^}]*font-size:([\d.]+)px", svg.read_text(encoding="utf-8"))
@@ -49,7 +53,7 @@ def chrome():
     raise ValueError("Chrome/Chromium not found. Open the SVG in an existing viewer.")
 
 
-def screenshot(browser, work, image, target, width, height):
+def screenshot(browser, work, image, target, width, height, across=1, down=1):
     # Render as an image (no SVG scripts). Scale the viewport past Chrome's minimum.
     scale = 1
     while width * scale < 500 or height * scale < 100:
@@ -58,7 +62,8 @@ def screenshot(browser, work, image, target, width, height):
         scale *= 2
     page = work / "index.html"
     page.write_text(
-        '<!doctype html><style>body{margin:0}img{display:block;width:100vw;height:100vh}</style>'
+        '<!doctype html><style>body{margin:0}img{display:block;margin:0 auto;'
+        f'width:{across * 100}vw;height:{down * 100}vh}}</style>'
         f'<img src="data:image/svg+xml;base64,{image}">', encoding="utf-8")
     run([browser, "--headless", "--no-first-run", "--disable-background-networking",
          "--hide-scrollbars", f"--user-data-dir={work / 'profile'}",
@@ -85,12 +90,24 @@ def render(source, width):
             run(["mmdc", "-p", str(config), "-i", str(source.absolute()), "-o", str(svg)])
         elif source.suffix.lower() != ".svg":
             raise ValueError("Expected .svg or .mmd")
-        w, h, scale = dimensions(svg, width)
-        text = mermaid_text(svg, scale) if svg != source else ""
+        # Pages shrink Mermaid diagrams to fit but never enlarge them.
+        limit = natural_width(svg) if svg != source else None
+        w, h, scale = dimensions(svg, min(width, limit or width))
         image = base64.b64encode(svg.read_bytes()).decode("ascii")
         browser = chrome()
-        for name, a, b in [("full.png", w, h), ("small.png", w // 2, h // 2)]:
-            screenshot(browser, work, image, work / name, a, b)
+        sizes = []
+        for name, page in (("full.png", width), ("small.png", width // 2)):
+            if limit:
+                # Keep the page width and show the diagram at its own size.
+                a, b, shown = dimensions(svg, min(page, limit))
+                size = page, max(b, 100)
+                text = mermaid_text(svg, shown)
+            else:
+                a, b = (w, h) if name == "full.png" else (w // 2, h // 2)
+                size = a, b
+                shown, text = scale * a / w, ""
+            screenshot(browser, work, image, work / name, *size, a / size[0], b / size[1])
+            sizes.append(f"{dest}/{name} {size[0]}x{size[1]} (scale {shown:.2f}{text})")
         if dest.is_symlink():
             raise ValueError("Preview directory must not be a symlink")
         dest.mkdir(exist_ok=True)
@@ -98,7 +115,7 @@ def render(source, width):
             svg.replace(dest / "diagram.svg")
         for name in ("full.png", "small.png"):
             (work / name).replace(dest / name)
-        print(f"{Path(browser).name}: {dest}/full.png {w}x{h}, {dest}/small.png {w//2}x{h//2}, scale {scale:.2f}{text}")
+        print(f"{Path(browser).name}: " + ", ".join(sizes))
 
 
 if __name__ == "__main__":
