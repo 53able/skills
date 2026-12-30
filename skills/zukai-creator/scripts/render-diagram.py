@@ -1,0 +1,105 @@
+"""Render a local SVG or Mermaid diagram at publication and half width."""
+import argparse
+import base64
+import json
+import math
+from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+
+def run(command):
+    result = subprocess.run(command, capture_output=True, timeout=45)
+    if result.returncode:
+        detail = (result.stderr or result.stdout).decode(errors="replace")
+        raise ValueError(f"{command[0]} failed: {detail[:400]}")
+
+
+def dimensions(svg, width):
+    root = ET.parse(svg).getroot()
+    if root.tag != "{http://www.w3.org/2000/svg}svg":
+        raise ValueError("Expected an SVG with xmlns=http://www.w3.org/2000/svg")
+    box = re.split(r"[\s,]+", root.get("viewBox", "").strip())
+    if len(box) != 4:
+        raise ValueError("Expected viewBox='x y width height'")
+    x, y, w, h = map(float, box)
+    if not all(map(math.isfinite, (x, y, w, h))) or min(w, h) <= 0:
+        raise ValueError("Invalid viewBox")
+    if not 2 <= width <= 4096 or not 2 <= width * h / w <= 8192:
+        raise ValueError("Choose a width giving 2–4096 × 2–8192 pixels")
+    return width, round(width * h / w)
+
+
+def chrome():
+    for name in ("google-chrome", "chromium", "chromium-browser", "msedge",
+                 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                 "/Applications/Chromium.app/Contents/MacOS/Chromium"):
+        if shutil.which(name):
+            return name
+    raise ValueError("Chrome/Chromium not found. Open the SVG in an existing viewer.")
+
+
+def screenshot(browser, work, image, target, width, height):
+    # Render as an image (no SVG scripts). Scale the viewport past Chrome's minimum.
+    scale = 1
+    while width * scale < 500 or height * scale < 100:
+        if scale >= 8:
+            raise ValueError("Choose a larger preview width or split the diagram")
+        scale *= 2
+    page = work / "index.html"
+    page.write_text(
+        '<!doctype html><style>body{margin:0}img{display:block;width:100vw;height:100vh}</style>'
+        f'<img src="data:image/svg+xml;base64,{image}">', encoding="utf-8")
+    run([browser, "--headless", "--no-first-run", "--disable-background-networking",
+         "--hide-scrollbars", f"--user-data-dir={work / 'profile'}",
+         f"--window-size={width * scale},{height * scale}",
+         f"--force-device-scale-factor={1 / scale}",
+         f"--screenshot={target}", page.as_uri()])
+    with target.open("rb") as stream:
+        header = stream.read(24)
+    if header[:8] != b"\x89PNG\r\n\x1a\n" or header[16:] != struct.pack(">II", width, height):
+        raise ValueError(f"Unexpected PNG dimensions for {target.name}")
+
+
+def render(source, width):
+    dest = source.with_suffix(source.suffix + ".preview")
+    with tempfile.TemporaryDirectory(dir=source.absolute().parent) as tmp:
+        work = Path(tmp)
+        svg = source
+        if source.suffix.lower() == ".mmd":
+            if not shutil.which("mmdc"):
+                raise ValueError("mmdc not found. Use an existing Mermaid viewer.")
+            svg = work / "diagram.svg"
+            config = work / "puppeteer.json"
+            config.write_text(json.dumps({"executablePath": shutil.which(chrome())}))
+            run(["mmdc", "-p", str(config), "-i", str(source.absolute()), "-o", str(svg)])
+        elif source.suffix.lower() != ".svg":
+            raise ValueError("Expected .svg or .mmd")
+        w, h = dimensions(svg, width)
+        image = base64.b64encode(svg.read_bytes()).decode("ascii")
+        browser = chrome()
+        for name, a, b in [("full.png", w, h), ("small.png", w // 2, h // 2)]:
+            screenshot(browser, work, image, work / name, a, b)
+        if dest.is_symlink():
+            raise ValueError("Preview directory must not be a symlink")
+        dest.mkdir(exist_ok=True)
+        if svg != source:
+            svg.replace(dest / "diagram.svg")
+        for name in ("full.png", "small.png"):
+            (work / name).replace(dest / name)
+        print(f"{Path(browser).name}: {dest}/full.png {w}x{h}, {dest}/small.png {w//2}x{h//2}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--width", type=int, default=1280)
+    args = parser.parse_args()
+    try:
+        render(args.source, args.width)
+    except (OSError, ValueError, ET.ParseError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, f"Render failed: {error}\n")
