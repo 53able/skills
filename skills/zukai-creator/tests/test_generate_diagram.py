@@ -58,13 +58,13 @@ class RunnerTests(unittest.TestCase):
         return status, calls, stdout.getvalue(), stderr.getvalue()
 
     def test_no_diagram(self):
-        status, calls, stdout, _ = self.run_main(["TEXT\n箇条書きが適しています"])
+        status, calls, stdout, _ = self.run_main(["NO_DIAGRAM\n箇条書きが適しています"])
         self.assertEqual((status, len(calls)), (0, 1))
         self.assertIn("箇条書き", stdout)
         self.assertEqual({p.name for p in self.out.iterdir()}, {"answer.md", "usage.json"})
 
     def test_reviewed_diagram(self):
-        status, calls, _, _ = self.run_main([DRAWN, "TEXT\n納品します"])
+        status, calls, _, _ = self.run_main([DRAWN, "APPROVED\n納品します"])
         self.assertEqual(status, 0)
         self.assertEqual([c[2] for c in calls], [0, 2])
         self.assertIn(SVG, calls[1][1])
@@ -73,36 +73,85 @@ class RunnerTests(unittest.TestCase):
 
     def test_review_revision_is_reviewed_again(self):
         revised = DRAWN.replace(">t<", ">new<")
-        status, calls, _, _ = self.run_main([DRAWN, revised, "TEXT\n納品します"])
+        status, calls, _, _ = self.run_main([DRAWN, revised, "APPROVED\n納品します"])
         self.assertEqual((status, len(calls)), (0, 3))
         self.assertIn(">new<", (self.out / "diagram.svg").read_text())
 
     def test_unusable_output_is_redrawn(self):
-        status, calls, _, _ = self.run_main(["説明だけ", "SVG 800\n<svg", DRAWN, "TEXT\n納品します"])
+        status, calls, _, _ = self.run_main(["説明だけ", "SVG 800\n<svg", DRAWN, "APPROVED\n納品します"])
         self.assertEqual((status, len(calls)), (0, 4))
         self.assertIn("前回の出力は使えなかった", calls[1][1])
 
-    def test_text_after_broken_diagram_is_not_success(self):
-        status, _, _, _ = self.run_main(["SVG 800\n<svg"] + ["TEXT\n作成しました"] * 3)
+    def test_no_diagram_after_broken_diagram_is_not_success(self):
+        status, _, _, _ = self.run_main(["SVG 800\n<svg"] + ["NO_DIAGRAM\n作成しました"] * 3)
         self.assertEqual(status, 1)
         self.assertFalse((self.out / "answer.md").exists())
 
-    def test_text_after_malformed_diagram_is_not_success(self):
-        status, calls, _, _ = self.run_main(["図です\n" + DRAWN] + ["TEXT\n作成しました"] * 3)
+    def test_success_without_diagram_requires_no_diagram_status(self):
+        for first in ("flowchart TD\n A --> B", "図です\n" + DRAWN):
+            for reply in ("TEXT\n作成しました", "APPROVED\n作成しました", "作成しました"):
+                with self.subTest(first=first, reply=reply):
+                    self.out = Path(tempfile.mkdtemp(dir=self.root))
+                    status, calls, _, _ = self.run_main([first] + [reply] * 3)
+                    self.assertEqual((status, len(calls)), (1, 4))
+                    self.assertFalse((self.out / "answer.md").exists())
+
+    def test_question_is_not_completion(self):
+        status, calls, stdout, stderr = self.run_main(["NEEDS_INPUT\nどの工程を図にしますか？"])
+        self.assertEqual((status, len(calls)), (runner.EXIT_NEEDS_INPUT, 1))
+        self.assertIn("どの工程", stdout)
+        self.assertIn("回答待ち", stderr)
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"usage.json"})
+
+    def test_rejected_source_is_not_saved(self):
+        bad = DRAWN.replace("</svg>", "<script/></svg>")
+        status, _, _, _ = self.run_main([bad] * 4)
         self.assertEqual(status, 1)
-        self.assertIn("<svg", calls[3][1])
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"usage.json"})
 
-    def test_unmarked_answer_can_become_text(self):
-        status, _, _, _ = self.run_main(["図は不要です", "TEXT\n図は不要です"])
-        self.assertEqual(status, 0)
+    def test_rejected_revision_keeps_checked_source(self):
+        bad = DRAWN.replace("</svg>", "<script/></svg>")
+        status, _, _, _ = self.run_main([DRAWN, bad, bad, bad])
+        self.assertEqual(status, 1)
+        self.assertEqual((self.out / "diagram.svg").read_text(), SVG + "\n")
 
-    def test_text_after_broken_revision_is_not_success(self):
-        status, calls, _, _ = self.run_main([DRAWN, "SVG 800\n<svg"] + ["TEXT\n作成しました"] * 2)
+    def test_review_note_appears_only_after_unusable_review(self):
+        _, calls, _, _ = self.run_main([DRAWN, "修正が必要です", DRAWN, "APPROVED\n納品します"])
+        noted = ["前回の回答は使えなかった" in c[1] for c in calls]
+        self.assertEqual(noted, [False, False, True, False])
+        self.assertNotIn("上限", "".join(c[1] for c in calls))
+
+    def test_no_diagram_after_malformed_reply_is_not_success(self):
+        for first in ("flowchart TD\n A --> B", "図です\n" + DRAWN, "```svg\n" + SVG + "\n```", "図は不要です"):
+            with self.subTest(first=first):
+                self.out = Path(tempfile.mkdtemp(dir=self.root))
+                status, calls, _, stderr = self.run_main([first, "NO_DIAGRAM\n作成しました"])
+                self.assertEqual((status, len(calls)), (1, 2))
+                self.assertIn("作成しました", stderr)
+                self.assertNotIn("最初の行は NO_DIAGRAM", calls[1][1])
+                self.assertIn("NO_DIAGRAM は使えない", calls[1][1])
+                self.assertFalse((self.out / "answer.md").exists())
+
+    def test_redraw_receives_latest_reply_and_earlier_source(self):
+        bad = DRAWN.replace("</svg>", "<script/></svg>")
+        fixed = "直しました\n" + DRAWN.replace(">t<", ">fixed<")
+        _, calls, _, _ = self.run_main([bad, fixed, DRAWN, "APPROVED\n納品します"])
+        self.assertIn(">fixed<", calls[2][1])
+        self.assertIn("<script/>", calls[2][1])
+        self.assertEqual(calls[1][1].count("<script/>"), 1)
+
+    def test_question_after_drawing_marks_diagram_unreviewed(self):
+        status, _, _, stderr = self.run_main([DRAWN, "SVG 800\n<svg", "NEEDS_INPUT\nどれ？"])
+        self.assertEqual(status, runner.EXIT_NEEDS_INPUT)
+        self.assertIn("検品に合格していません", stderr)
+
+    def test_no_diagram_after_broken_revision_is_not_success(self):
+        status, calls, _, _ = self.run_main([DRAWN, "SVG 800\n<svg"] + ["NO_DIAGRAM\n作成しました"] * 2)
         self.assertEqual((status, len(calls)), (1, 4))
         self.assertEqual((self.out / "diagram.svg").read_text(), SVG + "\n")
 
     def test_malformed_review_is_reviewed_again_with_images(self):
-        status, calls, _, _ = self.run_main([DRAWN, "修正が必要です", "TEXT\n納品します"])
+        status, calls, _, _ = self.run_main([DRAWN, "修正が必要です", "APPROVED\n納品します"])
         self.assertEqual(status, 0)
         self.assertEqual([c[2] for c in calls], [0, 2, 2])
 
@@ -152,7 +201,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_missing_title_is_rejected(self):
         bare = DRAWN.replace("<title>t</title>", "")
-        status, calls, _, _ = self.run_main([bare, DRAWN, "TEXT\n納品します"])
+        status, calls, _, _ = self.run_main([bare, DRAWN, "APPROVED\n納品します"])
         self.assertEqual(status, 0)
         self.assertIn("<title>", calls[1][1])
 
@@ -190,12 +239,12 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("generate-diagram.py", rules)
 
     def test_call_is_isolated(self):
-        result = {"type": "result", "subtype": "success", "result": "TEXT\na",
+        result = {"type": "result", "subtype": "success", "result": "APPROVED\na",
                   "usage": {"input_tokens": 2, "output_tokens": 3}}
         done = subprocess.CompletedProcess([], 0, json.dumps(result), "")
         usage = []
         with mock.patch.object(runner.subprocess, "run", return_value=done) as run:
-            self.assertEqual(runner.call(self.root, "opus", "s", "p", usage), "TEXT\na")
+            self.assertEqual(runner.call(self.root, "opus", "s", "p", usage), "APPROVED\na")
         command = run.call_args.args[0]
         self.assertIn("--safe-mode", command)
         self.assertEqual(command[command.index("--tools") + 1], "")

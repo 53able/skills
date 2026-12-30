@@ -17,14 +17,19 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 RENDERER = Path(__file__).with_name("render-diagram.py")
 RULES_END = "## 描画と納品"
 MAX_CALLS = 4
+EXIT_INCOMPLETE = 1
+EXIT_NEEDS_INPUT = 3  # argparse uses 2
+DRAW_STATUSES = ("NO_DIAGRAM", "NEEDS_INPUT", "INCOMPLETE")
+REVIEW_STATUSES = ("APPROVED", "INCOMPLETE")
 USAGE_KEYS = ("input_tokens", "cache_creation_input_tokens",
               "cache_read_input_tokens", "output_tokens")
 
 DRAW = """
 外部の実行プログラムが保存・描画し、次の呼び出しで画像を検品する。ツールは使えない。
-一度図を返した後の描き直しでは TEXT を使わない。
-図が不要、または答えがないと描けない質問があるなら、最初の行に TEXT とだけ書き、次の行から利用者への完成回答を書く。
-図なら最初の行に SVG 800 または MMD 800 のように形式と掲載幅(px)を書き、次の行から完全なソースだけを返す。コードフェンスと説明は不要。自己完結する静的な図を簡潔に書く。
+最初の行で次のどれかを示す。
+図が不要なら NO_DIAGRAM とだけ書き、次の行から利用者への完成回答を書く。一度図を返した後の描き直しでは使わない。
+答えがないと描けない質問があるなら NEEDS_INPUT とだけ書き、次の行から質問を書く。
+図なら SVG 800 または MMD 800 のように形式と掲載幅(px)を書き、次の行から完全なソースだけを返す。コードフェンスと説明は不要。自己完結する静的な図を簡潔に書く。
 """
 
 REVIEW = """
@@ -32,7 +37,7 @@ REVIEW = """
 入力と照合し、条件・例外の欠落、根拠のない因果・数量・優劣、矢印の向き、文字切れや重なりを確認する。
 依頼の結論を支える根拠がないなど、直しても納品できない場合は最初の行に INCOMPLETE とだけ書き、理由を書く。根拠がないことを図に明示できていれば納品できる。
 修正が必要なら最初の行に SVG 800 のように形式と掲載幅を書き、次の行から修正版の完全なソースだけを返す。
-問題がなければ最初の行に TEXT とだけ書き、次の行から利用者への簡潔な回答を書く。ファイル名、図が答える問い、型の理由、読み方、代替テキスト、意味の照合と描画確認の方法・両サイズ、根拠不足や必要な追加情報を伝える。確認していないことは確認済みと書かない。
+問題がなければ最初の行に APPROVED とだけ書き、次の行から利用者への簡潔な回答を書く。ファイル名、図が答える問い、型の理由、読み方、代替テキスト、意味の照合と描画確認の方法・両サイズ、根拠不足や必要な追加情報を伝える。確認していないことは確認済みと書かない。
 """
 
 
@@ -54,6 +59,10 @@ NO_MERMAID = ("この環境では Mermaid を描画できないので SVG を使
 
 class Failure(Exception):
     pass
+
+
+class NeedsInput(Exception):
+    """The model needs an answer from the user before it can draw."""
 
 
 def require_browser():
@@ -103,15 +112,15 @@ def call(cwd, model, system, prompt, usage, images=()):
     return result.get("result", "")
 
 
-def parse(answer):
-    """Split a reply into (kind, width, body)."""
+def parse(answer, statuses):
+    """Split a reply into (kind, width, body), accepting only this stage's statuses."""
     first, _, body = answer.strip().partition("\n")
     first, body = first.strip(), body.strip()
-    if first in ("TEXT", "INCOMPLETE") and body:
+    if first in statuses and body:
         return first.lower(), None, body
     match = re.fullmatch(r"(SVG|MMD) (\d+)", first)
     if not match:
-        raise ValueError("最初の行は TEXT、INCOMPLETE、SVG 幅、MMD 幅 のいずれかにする")
+        raise ValueError(f"最初の行は {'、'.join(statuses)}、SVG 幅、MMD 幅 のいずれかにし、次の行から本文を書く")
     body = re.sub(r"\A```\w*\n|\n```\Z", "", body)
     return match[1].lower(), int(match[2]), body + "\n"
 
@@ -180,9 +189,9 @@ def generate(request, out, model, usage):
         review_system += NO_MERMAID
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        source = None    # newest source received
-        drawn = False    # a diagram was attempted, so TEXT no longer means "not needed"
-        broken = ""      # newest unusable source and why it failed
+        drawn = False    # a diagram was returned, so NO_DIAGRAM is no longer valid
+        checked = None   # newest source that passed check_source
+        broken = None    # newest unusable (reason, source)
         pending = None   # newest rendered (source, render summary, body)
         reviewing = False  # whether `answer` comes from a call that saw `pending`
         problem = ""
@@ -191,24 +200,28 @@ def generate(request, out, model, usage):
             for used in range(1, MAX_CALLS + 1):
                 redraw = None
                 try:
-                    kind, width, body = parse(answer)
+                    kind, width, body = parse(
+                        answer, REVIEW_STATUSES if reviewing else DRAW_STATUSES)
                 except ValueError as error:
-                    problem = str(error)
+                    # NO_DIAGRAM is valid only as the first reply, so do not offer it again.
+                    problem = str(error).replace("NO_DIAGRAM、", "")
                     if not reviewing:
                         redraw = problem
-                        if re.search(r"<svg|accTitle|\b(SVG|MMD) \d", answer):
-                            drawn = True
-                            broken = f"{problem}\n{answer}"
                 else:
                     if kind == "incomplete":
                         raise Failure(f"納品できないと判定: {body}")
-                    if kind == "text":
-                        if reviewing:
-                            publish(pending[0], out)
+                    if kind == "needs_input":
+                        raise NeedsInput(body)
+                    if kind == "approved":
+                        publish(pending[0], out)
+                        return body
+                    if kind == "no_diagram":
+                        if used == 1:
                             return body
                         if not drawn:
-                            return body
-                        redraw = problem = "TEXT ではなく直した図の全体を返す"
+                            # The malformed reply may have been a diagram, so do not guess.
+                            raise Failure(f"図が不要かどうか確定できない: {body}")
+                        redraw = problem = "NO_DIAGRAM ではなく直した図の全体を返す"
                     else:
                         # A directory per round keeps each source with its own preview.
                         drawn = True
@@ -217,21 +230,26 @@ def generate(request, out, model, usage):
                         source.write_text(body, encoding="utf-8")
                         try:
                             check_source(kind, body)
+                            checked = source
                             pending = (source, render(source, width), body)
-                            problem = "検品を終える前に呼び出し回数の上限に達した"
+                            problem, broken = "", None
                         except (ValueError, ET.ParseError) as error:
                             redraw = problem = str(error)
-                            broken = f"{problem}\n{body}"
+                            broken = (problem, body)
                 if used == MAX_CALLS:
                     break
                 if redraw:
                     reviewing = False
+                    earlier = ""
+                    if broken and broken[1].strip() not in answer:
+                        earlier = f"\nそれより前に使えなかった図（理由: {broken[0]}）:\n{broken[1]}"
                     answer = call(work, model, draw_system,
                                   f"{request}\n\n前回の出力は使えなかった。理由: {redraw}\n"
-                                  f"前回の出力:\n{broken or answer}\n直した全体を返す。", usage)
+                                  f"前回の出力:\n{answer}{earlier}\n直した図の全体を返す。"
+                                  "NO_DIAGRAM は使えない。図が不要なら INCOMPLETE と理由を返す。", usage)
                     continue
                 rendered, summary, rendered_body = pending
-                note = f"\n前回の回答は使えなかった。理由: {problem}" if reviewing else ""
+                note = f"\n前回の回答は使えなかった。理由: {problem}" if problem else ""
                 preview = rendered.with_suffix(rendered.suffix + ".preview")
                 reviewing = True
                 answer = call(
@@ -239,11 +257,11 @@ def generate(request, out, model, usage):
                     f"{request}\n\n納品ファイル: {rendered.name}\n描画結果: {summary}\n"
                     f"図のソース:\n{rendered_body}{note}",
                     usage, [preview / "full.png", preview / "small.png"])
-            raise Failure(problem)
+            raise Failure(problem or "検品を終える前に呼び出し回数の上限に達した")
         except Exception:
-            # Keep what exists for inspection; the non-zero exit marks it as unreviewed.
-            if pending or source:
-                publish(pending[0] if pending else source, out)
+            # Keep a checked source for inspection; the non-zero exit marks it as unreviewed.
+            if checked:
+                publish(pending[0] if pending else checked, out)
             raise
 
 
@@ -273,15 +291,19 @@ def main(argv=None):
         (args.out / "answer.md").write_text(answer + "\n", encoding="utf-8")
         print(answer)
         status = 0
+    except NeedsInput as question:
+        print(question)
+        print("回答待ち: 質問への回答を依頼に書き足し、別の --out で再実行してください", file=sys.stderr)
+        status = EXIT_NEEDS_INPUT
     except (Failure, OSError, ValueError, subprocess.TimeoutExpired) as error:
         if isinstance(error, UnicodeError):
             error = "依頼と添付はUTF-8のテキストにしてください"
         print(f"未完成: {error}", file=sys.stderr)
-        if usage and any(args.out.glob("diagram.*")) and not (args.out / "answer.md").exists():
+        status = EXIT_INCOMPLETE
+    if usage:
+        if status and any(args.out.glob("diagram.*")):
             print(f"{args.out} の図は検品に合格していません。再実行には別の --out を指定してください",
                   file=sys.stderr)
-        status = 1
-    if usage:
         total = sum(sum(item.values()) for item in usage)
         (args.out / "usage.json").write_text(
             json.dumps({"calls": usage, "total_tokens": total}, indent=2), encoding="utf-8")
