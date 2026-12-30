@@ -9,10 +9,10 @@
 
 ## Mermaid の配置・構文
 
-ノードIDは `n1` のような英数字（`call`、`end` などの予約語は構文エラーになる）、記号入りのラベルは引用符で囲む。長いラベルは `<br/>` で区切り、条件は辺に置く。flowchart の `wrappingWidth` を広げないと、`<br/>` で区切った行も途中で折り返される。線のラベルの背景を白にするときは文字色も `linkStyle` で指定する。背景だけだと、暗いテーマで文字が読めなくなる。
+ノードIDは `n1` のような英数字（`call`、`end` などの予約語は構文エラーになる）、記号入りのラベルは引用符で囲む。長いラベルは `<br/>` で区切り、短い条件は辺に、補足を伴う条件は箱に置く。flowchart の `wrappingWidth` を広げないと、`<br/>` で区切った行も途中で折り返される。線のラベルの背景を白にするときは文字色も `linkStyle` で指定する。背景だけだと、暗いテーマで文字が読めなくなる。
 
 ```mermaid
-%%{init: {"themeVariables": {"edgeLabelBackground": "#ffffff"}, "flowchart": {"wrappingWidth": 400}}}%%
+%%{init: {"themeVariables": {"edgeLabelBackground": "#ffffff"}, "flowchart": {"wrappingWidth": 600, "nodeSpacing": 24, "padding": 10}}}%%
 flowchart TD
   accTitle: データの取得先
   accDescr: キャッシュにあればその値を返し、なければ保存元から取得する。
