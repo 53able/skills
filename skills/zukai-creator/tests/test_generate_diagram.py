@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,12 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/generate-diagram.py"
 SPEC = importlib.util.spec_from_file_location("generate_diagram", SCRIPT)
 runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
+
+try:
+    runner.require_browser()
+    CAN_EXPORT = bool(shutil.which("mmdc"))
+except ValueError:
+    CAN_EXPORT = False
 
 SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 2">'
        "<title>t</title><desc>d</desc></svg>")
@@ -56,6 +63,54 @@ class RunnerTests(unittest.TestCase):
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             status = runner.main([str(self.request), "--out", str(self.out)])
         return status, calls, stdout.getvalue(), stderr.getvalue()
+
+    def test_answer_carries_embedded_description_and_measured_facts(self):
+        summary = ("Google Chrome: /a/full.png 800x400 (scale 1.00, smallest text 14.000px, at least 12px), "
+                   "/a/small.png 400x200 (scale 0.50, smallest text 7.000px, below 12px)")
+
+        def render(path, width):
+            fake_render(path, width)
+            return summary
+
+        status, _, stdout, _ = self.run_main([DRAWN, "APPROVED\n納品します"], render=render)
+        answer = (self.out / "answer.md").read_text(encoding="utf-8")
+        self.assertEqual((status, answer), (0, stdout))
+        for text in ("納品します", "diagram.svg", "```text\nd\n```", "Google Chrome", "幅800pxで14px、幅400pxで7px",
+                     "幅400pxでは12px未満", "人による確認と、掲載先での表示確認はしていない"):
+            self.assertIn(text, answer)
+
+    def test_delivery_notes_match_the_measurement(self):
+        path = self.root / "diagram.mmd"
+        path.write_text("accDescr: 説明\n")
+        summary = ("Chrome: /a/full.png 800x400 (scale 1.00, smallest text 11.960px, below 12px), /a/small.png 400x200 "
+                   "(scale 0.50, no text measured, text copied by use/pattern/marker not measured)")
+        notes = runner.delivery_notes(path, summary, 800)
+        for text in ("幅800pxで11.96px、", "幅400pxで計測できる文字なし（図の中で複製した", "Mermaid に対応した場所",
+                     "幅800pxでは12px未満"):
+            self.assertIn(text, notes)
+
+    def test_text_alternative_comes_from_the_drawing_and_stays_inert(self):
+        path = self.root / "diagram.mmd"
+        path.write_text("accDescr: ソース")
+        (self.root / "diagram.mmd.preview").mkdir()
+        (self.root / "diagram.mmd.preview/diagram.svg").write_text(
+            SVG.replace("<desc>d</desc>", "<desc>![x](http://e.com)\n```\n&lt;!--&#x9b;</desc>"), encoding="utf-8")
+        self.assertIn("````text\n![x](http://e.com)\n```\n<!--\n````\n", runner.delivery_notes(path, "", 800))
+
+    def test_empty_description_is_redrawn(self):
+        empty = DRAWN.replace("<desc>d</desc>", "<desc> </desc>")
+        status, calls, _, _ = self.run_main([empty, DRAWN, "APPROVED\n納品します"])
+        self.assertEqual((status, [c[2] for c in calls]), (0, [0, 0, 2]))
+
+    def test_mermaid_description_is_read_from_both_syntaxes(self):
+        for source, expected in (("accDescr: 一行\nA-->B", "一行"),
+                                 ("accDescr {\n    一行目\n    二行目\n  }\n  A-->B", "一行目\n二行目"),
+                                 ("accDescr: {\n 中\n }", "中"), ("A-->B", ""),
+                                 ("%% accDescr: 偽\naccDescr: 真\x1b[2J\x9b", "真[2J")):
+            path = self.root / "diagram.mmd"
+            path.write_text("flowchart TD\n  " + source, encoding="utf-8")
+            with self.subTest(source=source):
+                self.assertEqual(runner.description(path), expected)
 
     def test_no_diagram(self):
         status, calls, stdout, _ = self.run_main(["NO_DIAGRAM\n箇条書きが適しています"])
@@ -206,11 +261,86 @@ class RunnerTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 runner.check_source("mmd", head + bad)
 
+    def test_disguised_active_content_is_rejected(self):
+        for bad in ("<?xml version='1.0' encoding='shift_jis'?>" + SVG,
+                    SVG.replace("</svg>", '<style>@im<desc>x</desc>port "a.css";</style></svg>'),
+                    SVG.replace("</svg>", "<style>/*url(#*/@import url(http://e.com/a);</style></svg>"),
+                    SVG.replace("viewBox", 'style="/*url(#*/background-image:url(//e.com/a)" viewBox'),
+                    SVG.replace("</svg>", '<rect fill="url(//example.com/a)"/></svg>')):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                runner.check_source("svg", bad)
+        head = "accTitle: t\naccDescr: d\n"
+        for bad in ('A@{ "img": "file:///etc/x.png" }', 'A@{ label: "}", img: "x" }',
+                    'A@{ "\\u0069mg": "x" }', '%%{init: {"theme\\u0043SS": "x"}}%%'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                runner.check_source("mmd", head + bad)
+
+    def test_leading_xml_declaration_is_dropped(self):
+        reply = DRAWN.replace("<svg", '<?xml version="1.0" encoding="UTF-8"?>\n<svg', 1)
+        self.assertEqual(runner.parse(reply, ())[2], SVG + "\n")
+
+    def test_exported_mermaid_must_not_reference_anything(self):
+        path = self.root / "diagram.svg"
+        for body, valid in (('<a href="https://example.com"/>', False), ('<image href="//e.com/a"/>', False),
+                            ('<style>a{fill:url(//e.com/a)}</style>', False),
+                            ('<rect style="fill:url(https://e.com/a)"/>', False), ('<g onclick="x()"/>', False),
+                            ('<image width="9"/>', False),
+                            ('<rect style="/*url(#*/fill:url(//e.com/a)"/>', False),
+                            ('<use href="#a"/><path marker-end="url(#m)" data-id="url(x)"/>', True),
+                            ('<image href="data:image/png;base64,AA"/>', True),
+                            ('<style>@font-face{src:url("data:font/woff2;base64,AA=")}</style>', True)):
+            path.write_text(SVG.replace("</svg>", body + "</svg>"))
+            with self.subTest(body=body):
+                if valid:
+                    runner.check_export(path)
+                else:
+                    self.assertRaises(ValueError, runner.check_export, path)
+
+    @unittest.skipUnless(CAN_EXPORT, "Chrome and mmdc required")
+    def test_real_mermaid_exports_are_accepted(self):
+        for name, source in (("flow", "flowchart TD\nA -->|x| B{y}"), ("icon", "flowchart TD\nA[fa:fa-car car] --> B"),
+                             ("sequence", "sequenceDiagram\nactor A\nA->>B: x")):
+            with self.subTest(name=name):
+                path = self.root / f"{name}.mmd"
+                path.write_text(source)
+                self.assertIn("smallest text", runner.render(path, 400))
+
+    def test_unrendered_source_is_not_published(self):
+        def render(path, width):
+            raise ValueError("render failed")
+
+        status, _, _, _ = self.run_main([DRAWN] * 4, render=render)
+        self.assertEqual(status, 1)
+        self.assertEqual({p.name for p in self.out.iterdir()}, {"usage.json"})
+
+    def test_browser_failure_spends_no_more_calls(self):
+        failed = subprocess.CompletedProcess([], runner.EXIT_BROWSER, "", "Browser failed: x")
+        with mock.patch.object(runner.subprocess, "run", return_value=failed):
+            status, calls, _, stderr = self.run_main([DRAWN], render=runner.render)
+        self.assertEqual((status, len(calls)), (1, 1))
+        self.assertIn("ブラウザの不調", stderr)
+
+    def test_usage_covers_every_model(self):
+        result = {"type": "result", "subtype": "success", "result": "a", "usage": {"input_tokens": 2},
+                  "modelUsage": {"opus": {"inputTokens": 2, "outputTokens": 3},
+                                 "haiku": {"cacheReadInputTokens": 5, "contextWindow": 9}}}
+        done = subprocess.CompletedProcess([], 0, json.dumps(result), "")
+        usage = []
+        with mock.patch.object(runner.subprocess, "run", return_value=done):
+            runner.call(self.root, "opus", "s", "p", usage)
+        self.assertEqual(sum(usage[0].values()), 10)
+
+    def test_render_error_hides_home_directory(self):
+        failed = subprocess.CompletedProcess([], 1, "", f"failed at {Path.home()}/x")
+        with mock.patch.object(runner.subprocess, "run", return_value=failed), \
+                self.assertRaisesRegex(ValueError, "failed at ~/x"):
+            runner.render(self.root / "diagram.svg", 800)
+
     def test_technical_labels_are_allowed(self):
         for label in ("CSSの@importの流れ", "url(パス)", "https://example.com へ接続", "javascript: とは"):
             with self.subTest(label=label):
                 runner.check_source("svg", SVG.replace("</svg>", f"<text>{label}</text></svg>"))
-        runner.check_source("mmd", 'accTitle: t\naccDescr: d\nA["Data: 顧客情報"] --> B["https://example.com へ接続"]')
+        runner.check_source("mmd", 'accTitle: t\naccDescr: d\nA["Data: 顧客情報"] --> B["https://example.com へ接続 C:\\xampp"]')
 
     def test_missing_title_is_rejected(self):
         bare = DRAWN.replace("<title>t</title>", "")
