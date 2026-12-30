@@ -29,14 +29,14 @@ DRAW = """
 最初の行で次のどれかを示す。
 図が不要なら NO_DIAGRAM とだけ書き、次の行から利用者への完成回答を書く。一度図を返した後の描き直しでは使わない。
 答えがないと描けない質問があるなら NEEDS_INPUT とだけ書き、次の行から質問を書く。
-図なら SVG 800 または MMD 800 のように形式と掲載幅(px)を書き、次の行から完全なソースだけを返す。コードフェンスと説明は不要。自己完結する静的な図を簡潔に書く。
+図なら SVG 800 または MMD 800 のように形式と掲載幅(px)を書き、次の行から完全なソースだけを返す。コードフェンスと説明は不要。自己完結する静的な図を簡潔に書く。Mermaid のラベルは自動で折り返されないよう、1行を全角12字以内にして意味の切れ目で改行する。
 """
 
 REVIEW = """
 描画済みの図を検品して納品する。ツールは使えない。2枚の画像は掲載幅と半幅。
 入力と照合し、条件・例外の欠落、根拠のない因果・数量・優劣、矢印の向き、文字切れや重なりを確認する。
 依頼の結論を支える根拠がないなど、直しても納品できない場合は最初の行に INCOMPLETE とだけ書き、理由を書く。根拠がないことを図に明示できていれば納品できる。
-修正が必要なら最初の行に SVG 800 のように形式と掲載幅を書き、次の行から修正版の完全なソースだけを返す。
+修正が必要なら最初の行に SVG 800 または MMD 800（Mermaid）のように形式と掲載幅を書き、次の行から修正版の完全なソースだけを返す。
 問題がなければ最初の行に APPROVED とだけ書き、次の行から利用者への簡潔な回答を書く。利用者は下書きも検品も見ていないので、修正の有無には触れず、図を作成した報告として書く。ファイル名、図が答える問い、型の理由、読み方、代替テキスト、意味の照合と描画確認の方法・両サイズ、根拠不足や必要な追加情報を伝える。確認していないことは確認済みと書かない。
 """
 
@@ -118,11 +118,11 @@ def parse(answer, statuses):
     first, body = first.strip(), body.strip()
     if first in statuses and body:
         return first.lower(), None, body
-    match = re.fullmatch(r"(SVG|MMD) (\d+)", first)
+    match = re.fullmatch(r"(SVG|MMD|MERMAID) (\d+)", first)
     if not match:
         raise ValueError(f"最初の行は {'、'.join(statuses)}、SVG 幅、MMD 幅 のいずれかにし、次の行から本文を書く")
     body = re.sub(r"\A```\w*\n|\n```\Z", "", body)
-    return match[1].lower(), int(match[2]), body + "\n"
+    return "svg" if match[1] == "SVG" else "mmd", int(match[2]), body + "\n"
 
 
 def check_source(kind, source):

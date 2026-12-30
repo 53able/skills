@@ -96,6 +96,11 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual((status, len(calls)), (1, 4))
                     self.assertFalse((self.out / "answer.md").exists())
 
+    def test_mermaid_is_an_alias_of_mmd(self):
+        self.assertIn("MMD 800", runner.REVIEW)
+        for name in ("MMD", "MERMAID"):
+            self.assertEqual(runner.parse(name + " 800\nflowchart TD", ()), ("mmd", 800, "flowchart TD\n"))
+
     def test_question_is_not_completion(self):
         status, calls, stdout, stderr = self.run_main(["NEEDS_INPUT\nどの工程を図にしますか？"])
         self.assertEqual((status, len(calls)), (runner.EXIT_NEEDS_INPUT, 1))
