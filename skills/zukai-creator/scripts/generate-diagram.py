@@ -34,11 +34,12 @@ DRAW = """
 """
 
 REVIEW = """
-描画済みの図を検品して納品する。ツールは使えない。2枚の画像は掲載幅と半幅（250×50pxに満たない分は余白）。
+描画済みの図を検品して納品する。ツールは使えない。3枚の画像は順に、掲載幅、半幅、半幅で文字を隠したもの（250×50pxに満たない分は余白）。
 入力と照合し、起点から終わりまでの段階と条件・例外の欠落、根拠のない因果・数量・優劣、矢印の向き、言い換えで条件の範囲が変わっていないか、文字切れや重なりを確認する。描画結果の scale は縮小率、smallest text は図中で実際に表示される最小の文字サイズ。掲載幅（full.png）で `below 12px` なら直す。`not measured` の文字は画像で確認する。利用者指定の Mermaid で設定を変えても直せない小さい文字は、画像で読めれば回答に明記して納品できる。Mermaid で幅が足りなければ、利用者が形式を指定していない限り SVG で描き直す。図中の説明（desc、accDescr）に起点・分岐の条件・例外がなければ直す。
+文字を隠した画像で、問いへの答えの核（違い・変化・重なり・包含・分かれ目）が見えるか確かめる。同じ形の箱の列にしか見えず、構図で表せる内容なら、構図を選び直して描き直す。経路が答えの図は分かれ目・合流・終点が追えればよい。頼まれて描く列挙の最小図、表、関係の根拠がない併記は対象外。構図を理由に描き直すのは答えの核が見えないときだけで、好みや見栄えでは描き直さない。
 依頼の結論を支える根拠がないなど、直しても納品できない場合は最初の行に INCOMPLETE とだけ書き、理由を書く。根拠がないことを図に明示できていれば納品できる。
 修正が必要なら最初の行に SVG 800 または MMD 800（Mermaid）のように形式と掲載幅を書き、次の行から修正版の完全なソースだけを返す。
-問題がなければ最初の行に APPROVED とだけ書き、次の行から利用者への簡潔な回答を書く。利用者は下書きも検品も見ていないので、修正の有無には触れず、図を作成した報告として書く。図が答える問い、型の理由と読み方（合わせて2文まで）、図から省いた内容、根拠不足や必要な追加情報を短く伝え、同じ内容を繰り返さず、残る課題は1項目1文にする。ファイル名、代替テキスト（図の desc、accDescr をそのまま使う）、描画と照合の確認方法、表示幅、最小文字の大きさ、人や掲載先では未確認であることは、実行プログラムが回答の末尾に付けるので書かない。人が確認したと読める「目視」は使わず、確認していないことは確認済みと書かない。条件の境界や重なりなど、結論が変わるのに入力に定めのない場合の扱いは、推測で決めず未定義と書く。
+問題がなければ最初の行に APPROVED とだけ書き、次の行から利用者への簡潔な回答を書く。利用者は下書きも検品も見ていないので、修正の有無には触れず、図を作成した報告として書く。図が答える問い、構図の理由と読み方（合わせて2文まで）、図から省いた内容、根拠不足や必要な追加情報を短く伝え、同じ内容を繰り返さず、残る課題は1項目1文にする。ファイル名、代替テキスト（図の desc、accDescr をそのまま使う）、描画と照合の確認方法、表示幅、最小文字の大きさ、人や掲載先では未確認であることは、実行プログラムが回答の末尾に付けるので書かない。人が確認したと読める「目視」は使わず、確認していないことは確認済みと書かない。条件の境界や重なりなど、結論が変わるのに入力に定めのない場合の扱いは、推測で決めず未定義と書く。
 依頼の主張を支える根拠が足りない場合は、何がそろえば示せるかも書く。
 """
 
@@ -201,9 +202,10 @@ def check_css(text):
 
 
 def render(path, width):
+    # Outlast the renderer: up to 5 browser runs of 3 tries, 153 seconds each.
     process = subprocess.run(
         [sys.executable, str(RENDERER), str(path), "--width", str(width)],
-        capture_output=True, text=True, timeout=660)
+        capture_output=True, text=True, timeout=800)
     if process.returncode:
         # The reason goes back to the model, so leave out the home directory.
         reason = process.stderr.strip().replace(str(Path.home()), "~")[:600]
@@ -261,7 +263,7 @@ def delivery_notes(source, summary, width):
         usage = ("（Mermaid に対応した場所へ貼り付ける。Markdown なら mermaid のコードブロックに入れる。対応していない場所では "
                  f"{source.name}.preview の diagram.svg か full.png を使う）")
     return (f"**ファイル**: {source.name}{usage}\n\n**代替テキスト**\n{quoted}\n\n"
-            f"**確認方法**\n- {summary.partition(':')[0]} で描画した画像2枚（幅{width}pxと、縮小時を見るための{width // 2}px）と図のソースをモデルに渡し、"
+            f"**確認方法**\n- {summary.partition(':')[0]} で描画した画像3枚（幅{width}px、縮小時を見るための{width // 2}px、構図を見るため文字を隠した{width // 2}px）と図のソースをモデルに渡し、"
             "依頼（添付があれば添付も）と照合する検品で合格の回答を得た。人による確認と、掲載先での表示確認はしていない。\n"
             f"- 図中の最小の文字: {'、'.join(sizes)}。{half}")
 
@@ -352,7 +354,7 @@ def generate(request, out, model, usage):
                     work, model, review_system,
                     f"{request}\n\n納品ファイル: {rendered.name}\n描画結果: {summary}\n"
                     f"図のソース:\n{rendered_body}{note}",
-                    usage, [preview / "full.png", preview / "small.png"])
+                    usage, [preview / name for name in ("full.png", "small.png", "notext.png")])
             raise Failure(problem or "検品を終える前に呼び出し回数の上限に達した")
         except Exception:
             # Keep a rendered diagram for inspection; the non-zero exit marks it as unreviewed.
