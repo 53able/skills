@@ -1,16 +1,26 @@
 {
   "purpose": "ヒットとミスで処理がどう分かれるか説明する。",
   "audience": "キャッシュを初めて学ぶ読者",
-  "message": "キャッシュの有無で取得経路が分かれ、ミス時は取得後に保存する。",
+  "message": "ヒットの経路はキャッシュで折り返し、ミスの経路は保存元まで届き、キャッシュに保存してから返る。",
   "elements": [
     {
       "id": "request",
-      "label": "データ要求",
+      "label": "データの要求",
       "type": "process"
     },
     {
+      "id": "cache",
+      "label": "キャッシュ",
+      "type": "artifact"
+    },
+    {
+      "id": "origin",
+      "label": "保存元",
+      "type": "artifact"
+    },
+    {
       "id": "check",
-      "label": "キャッシュにある？",
+      "label": "あるか",
       "type": "state"
     },
     {
@@ -19,8 +29,18 @@
       "type": "data"
     },
     {
+      "id": "hit-reply",
+      "label": "返す（ヒット）",
+      "type": "process"
+    },
+    {
+      "id": "origin-data",
+      "label": "保存元のデータ",
+      "type": "data"
+    },
+    {
       "id": "fetch",
-      "label": "保存元から取得",
+      "label": "取得",
       "type": "process"
     },
     {
@@ -29,12 +49,40 @@
       "type": "process"
     },
     {
-      "id": "reply",
-      "label": "データを返す",
+      "id": "miss-reply",
+      "label": "返す（ミス）",
       "type": "process"
     }
   ],
   "relationships": [
+    {
+      "from": "cache",
+      "to": "check",
+      "verb": "含む",
+      "direction": "none",
+      "kind": "include"
+    },
+    {
+      "from": "cache",
+      "to": "cached",
+      "verb": "含む",
+      "direction": "none",
+      "kind": "include"
+    },
+    {
+      "from": "cache",
+      "to": "store",
+      "verb": "含む",
+      "direction": "none",
+      "kind": "include"
+    },
+    {
+      "from": "origin",
+      "to": "origin-data",
+      "verb": "含む",
+      "direction": "none",
+      "kind": "include"
+    },
     {
       "from": "request",
       "to": "check",
@@ -51,15 +99,22 @@
     },
     {
       "from": "cached",
-      "to": "reply",
+      "to": "hit-reply",
       "verb": "返す",
       "direction": "one-way",
       "kind": "flow"
     },
     {
       "from": "check",
-      "to": "fetch",
+      "to": "origin-data",
       "verb": "ない：ミス",
+      "direction": "one-way",
+      "kind": "flow"
+    },
+    {
+      "from": "origin-data",
+      "to": "fetch",
+      "verb": "取得する",
       "direction": "one-way",
       "kind": "flow"
     },
@@ -72,7 +127,7 @@
     },
     {
       "from": "store",
-      "to": "reply",
+      "to": "miss-reply",
       "verb": "返す",
       "direction": "one-way",
       "kind": "sequence"
@@ -80,21 +135,22 @@
   ],
   "groups": [],
   "candidate_patterns": [
+    "領域と経路の到達点",
     "分岐"
   ],
-  "selected_pattern": "分岐",
+  "selected_pattern": "領域と経路の到達点",
   "style_rules": {
-    "shape_semantics": "枠内のラベルが要素を表す。",
-    "color_semantics": "色は区別の補助。位置と文字でも区別する。",
-    "line_semantics": "矢印は明記した順序や流れだけを表す。",
+    "shape_semantics": "背景の領域が場所、円柱がデータ、ひし形が有無の確認を表す。",
+    "color_semantics": "色はヒットとミスの区別の補助。到達点の位置と文字でも区別する。",
+    "line_semantics": "矢印は処理の順序と行き先を表す。長さや間隔は所要時間や速度差を示さない。",
     "font_weight_rules": "見出しを太字、説明を通常の太さにする。"
   },
   "open_questions": [],
   "explanation": {
-    "reader_question": "データがキャッシュにある場合とない場合で、処理はどう変わる？",
-    "understanding_gap": "ヒットとミスの名称だけでは、ミス時の取得と保存の順序が見えない。",
-    "visual_strategy": "有無の分岐を明示し、二つの経路を返却へ合流させる。",
-    "output_format": "mermaid",
+    "reader_question": "データがキャッシュにある場合とない場合で、どこまで取りに行く？",
+    "understanding_gap": "ヒットとミスの名称だけでは、どこまで取りに行くかの違いと、ミス時の取得と保存の順序が見えない。",
+    "visual_strategy": "データの要求、キャッシュ、保存元を横に並べ、ヒットはキャッシュで折り返し、ミスは保存元まで届いてからキャッシュを経て返る経路で描く。",
+    "output_format": "svg",
     "source_basis": [
       {
         "id": "p1",
@@ -106,7 +162,7 @@
       },
       {
         "id": "p3",
-        "text": "ミス時は保存元から取得し、キャッシュに保存してから返す。"
+        "text": "ミス時は保存元から取得し、キャッシュに保存してから返す。失敗処理や有効期限は対象外。"
       }
     ],
     "claim_visual_map": [
@@ -117,30 +173,35 @@
         ],
         "element_ids": [
           "request",
+          "cache",
           "check"
         ]
       },
       {
-        "claim": "ヒット時はキャッシュのデータを返す。",
+        "claim": "ヒット時は、保存元へ進まずキャッシュのデータを返す。",
         "source_ids": [
           "p2"
         ],
         "element_ids": [
           "check",
+          "cache",
           "cached",
-          "reply"
+          "hit-reply"
         ]
       },
       {
-        "claim": "ミス時は取得、保存、返却の順に進む。",
+        "claim": "ミス時は保存元から取得し、キャッシュに保存してから返す。",
         "source_ids": [
           "p3"
         ],
         "element_ids": [
           "check",
+          "origin",
+          "origin-data",
           "fetch",
+          "cache",
           "store",
-          "reply"
+          "miss-reply"
         ]
       }
     ]
