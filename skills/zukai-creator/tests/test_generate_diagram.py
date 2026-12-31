@@ -30,8 +30,8 @@ DRAWN = "SVG 800\n" + SVG
 def fake_render(path, width):
     preview = path.with_suffix(path.suffix + ".preview")
     preview.mkdir(exist_ok=True)
-    for name in ("full.png", "small.png"):
-        (preview / name).write_bytes(b"png")
+    for name in ("full.png", "small.png", "notext.png"):
+        (preview / name).write_bytes(name.encode())
     return "ok"
 
 
@@ -48,7 +48,7 @@ class RunnerTests(unittest.TestCase):
         calls = []
 
         def fake_call(cwd, model, system, prompt, usage, images=()):
-            calls.append((system, prompt, len(images)))
+            calls.append((system, prompt, [image.read_bytes().decode() for image in images]))
             usage.append(dict.fromkeys(runner.USAGE_KEYS, 1))
             reply = replies[len(calls) - 1]
             if isinstance(reply, Exception):
@@ -66,7 +66,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_answer_carries_embedded_description_and_measured_facts(self):
         summary = ("Google Chrome: /a/full.png 800x400 (scale 1.00, smallest text 14.000px, at least 12px), "
-                   "/a/small.png 400x200 (scale 0.50, smallest text 7.000px, below 12px)")
+                   "/a/small.png 400x200 (scale 0.50, smallest text 7.000px, below 12px), "
+                   "/a/notext.png 400x200 (text hidden)")
 
         def render(path, width):
             fake_render(path, width)
@@ -100,7 +101,7 @@ class RunnerTests(unittest.TestCase):
     def test_empty_description_is_redrawn(self):
         empty = DRAWN.replace("<desc>d</desc>", "<desc> </desc>")
         status, calls, _, _ = self.run_main([empty, DRAWN, "APPROVED\n納品します"])
-        self.assertEqual((status, [c[2] for c in calls]), (0, [0, 0, 2]))
+        self.assertEqual((status, [len(c[2]) for c in calls]), (0, [0, 0, 3]))
 
     def test_mermaid_description_is_read_from_both_syntaxes(self):
         for source, expected in (("accDescr: 一行\nA-->B", "一行"),
@@ -121,7 +122,8 @@ class RunnerTests(unittest.TestCase):
     def test_reviewed_diagram(self):
         status, calls, _, _ = self.run_main([DRAWN, "APPROVED\n納品します"])
         self.assertEqual(status, 0)
-        self.assertEqual([c[2] for c in calls], [0, 2])
+        self.assertEqual([c[2] for c in calls], [[], ["full.png", "small.png", "notext.png"]])
+        self.assertIn("3枚の画像", calls[1][0])
         self.assertIn(SVG, calls[1][1])
         self.assertTrue((self.out / "diagram.svg.preview/small.png").exists())
         self.assertEqual(json.loads((self.out / "usage.json").read_text())["total_tokens"], 8)
@@ -221,7 +223,7 @@ class RunnerTests(unittest.TestCase):
     def test_malformed_review_is_reviewed_again_with_images(self):
         status, calls, _, _ = self.run_main([DRAWN, "修正が必要です", "APPROVED\n納品します"])
         self.assertEqual(status, 0)
-        self.assertEqual([c[2] for c in calls], [0, 2, 2])
+        self.assertEqual([len(c[2]) for c in calls], [0, 3, 3])
 
     def test_incomplete_verdict(self):
         status, _, _, stderr = self.run_main([DRAWN, "INCOMPLETE\n根拠が足りない"])

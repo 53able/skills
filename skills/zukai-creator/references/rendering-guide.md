@@ -7,6 +7,12 @@
 - 枠を広げるか、意味の切れ目で `<tspan x="..." dy="1.3em">` を使う。縮小時の文字サイズは「フォントサイズ × 表示幅 ÷ viewBoxの幅」。小さすぎる場合はラベルを短くする。
 - 日本語フォントは `"Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif` などを指定する。掲載先に同じフォントがなければ改めて確認する。
 
+## 時間軸の帯・入れ子の座標
+
+- 要素を書く前に、時点ごとの x と主体ごとの y（列で分けるなら逆）を決め、全要素をその値から置く。同じ時点は同じ x にする。
+- 帯の `width` は「終了の x − 開始の x」。ラベルが入らなければ帯を伸ばさず、外に置いて対応させる。
+- 入れ子は内側の寸法を先に決め、外枠を「内側の全体＋一定の余白＋見出し」にする。同じ階層は幅・高さ・余白を揃える。
+
 ## Mermaid の配置・構文
 
 ノードIDは `n1` のような英数字（`call`、`end` などの予約語は構文エラーになる）、記号入りのラベルは引用符で囲む。長いラベルは `<br/>` で区切り、短い条件は辺に、補足を伴う条件は箱に置く。flowchart の `wrappingWidth` を広げないと、`<br/>` で区切った行も途中で折り返される。線のラベルの背景を白にするときは文字色も `linkStyle` で指定する。背景だけだと、暗いテーマで文字が読めなくなる。
@@ -23,10 +29,10 @@ flowchart TD
 
 ## 描画に失敗したら
 
-スキル同梱の `scripts/render-diagram.py` は Python 3、Chrome / Chromium、Mermaid の場合はさらに PATH 上の `mmdc` を使う。入力の隣の `<ファイル名>.preview/` に `full.png` と `small.png` を生成し、Mermaid では `diagram.svg` も保存する。再実行で同名の出力を置き換える。失敗時に残った前回の画像で判定しない。
+スキル同梱の `scripts/render-diagram.py` は Python 3、Chrome / Chromium、Mermaid の場合はさらに PATH 上の `mmdc` を使う。入力の隣の `<ファイル名>.preview/` に `full.png`（掲載幅）、`small.png`（半幅）、`notext.png`（半幅で文字を隠した画像）を生成し、Mermaid では `diagram.svg` も保存する。再実行で同名の出力を置き換える。失敗時に残った前回の画像で判定しない。
 
 - XML エラーは未エスケープの `&` や閉じタグを確認する。縦長なら掲載幅を下げるか問いごとに分割する。
-- コマンドが使えなければ既存のブラウザや Mermaid プレビューで掲載幅と半幅を確認する。SVG なら導入済みの `rsvg-convert` も使える。
+- コマンドが使えなければ既存のブラウザや Mermaid プレビューで掲載幅と半幅を確認する。SVG なら導入済みの `rsvg-convert` も使える。この方法では `notext.png` が出ないので、作れなければ文字を隠した確認は未確認とする。
 
 ```bash
 rsvg-convert -w 800 diagram.svg -o full.png

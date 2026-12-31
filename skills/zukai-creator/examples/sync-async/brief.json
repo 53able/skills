@@ -5,61 +5,92 @@
   "elements": [
     {
       "id": "sync_request",
-      "label": "依頼する",
+      "label": "依頼する（同期の例）",
       "type": "process"
     },
     {
       "id": "sync_wait",
-      "label": "完了を待つ",
+      "label": "完了を待つ（同期の例）",
       "type": "state"
     },
     {
       "id": "sync_next",
-      "label": "次の作業を始める",
+      "label": "次の作業（同期の例）",
       "type": "process"
     },
     {
+      "id": "sync_job",
+      "label": "依頼の開始から完了まで（同期の例）",
+      "type": "state"
+    },
+    {
       "id": "async_request",
-      "label": "依頼を開始する",
+      "label": "依頼する（非同期の例）",
       "type": "process"
     },
     {
       "id": "async_next",
-      "label": "待たずに次の作業を始める",
+      "label": "次の作業（非同期の例）",
       "type": "process"
     },
     {
+      "id": "async_job",
+      "label": "依頼の開始から完了まで（非同期の例）",
+      "type": "state"
+    },
+    {
       "id": "async_notify",
-      "label": "作業中に完了通知を受け取る",
-      "type": "process"
+      "label": "作業中に完了通知（非同期の例）",
+      "type": "event"
     }
   ],
   "relationships": [
     {
       "from": "sync_request",
+      "to": "sync_job",
+      "verb": "依頼を開始する",
+      "direction": "one-way",
+      "kind": "sequence"
+    },
+    {
+      "from": "sync_request",
       "to": "sync_wait",
-      "verb": "待つ",
+      "verb": "完了を待つ",
       "direction": "one-way",
       "kind": "sequence"
     },
     {
       "from": "sync_wait",
       "to": "sync_next",
-      "verb": "完了後",
+      "verb": "完了後に始める",
+      "direction": "one-way",
+      "kind": "sequence"
+    },
+    {
+      "from": "async_request",
+      "to": "async_job",
+      "verb": "依頼を開始する",
       "direction": "one-way",
       "kind": "sequence"
     },
     {
       "from": "async_request",
       "to": "async_next",
-      "verb": "待たずに進む",
+      "verb": "完了を待たずに始める",
       "direction": "one-way",
       "kind": "sequence"
     },
     {
-      "from": "async_next",
+      "from": "async_job",
       "to": "async_notify",
-      "verb": "作業を続ける間に受け取る",
+      "verb": "完了を知らせる",
+      "direction": "one-way",
+      "kind": "sequence"
+    },
+    {
+      "from": "async_notify",
+      "to": "async_next",
+      "verb": "作業を続けている間に届く",
       "direction": "one-way",
       "kind": "sequence"
     }
@@ -70,7 +101,8 @@
       "element_ids": [
         "sync_request",
         "sync_wait",
-        "sync_next"
+        "sync_next",
+        "sync_job"
       ]
     },
     {
@@ -78,25 +110,27 @@
       "element_ids": [
         "async_request",
         "async_next",
+        "async_job",
         "async_notify"
       ]
     }
   ],
   "candidate_patterns": [
-    "対比＋直列"
+    "対比＋直列",
+    "共通の時間軸＋対比"
   ],
-  "selected_pattern": "対比＋直列",
+  "selected_pattern": "共通の時間軸＋対比",
   "style_rules": {
-    "shape_semantics": "枠内のラベルが要素を表す。",
-    "color_semantics": "色は区別の補助。位置と文字でも区別する。",
-    "line_semantics": "矢印は明記した順序や流れだけを表す。",
-    "font_weight_rules": "見出しを太字、説明を通常の太さにする。"
+    "shape_semantics": "塗りの帯は進行中の作業や依頼、点線枠は待つ間の空きを表す。右端が薄れる帯は、終わりを示さないことを表す。",
+    "color_semantics": "緑は次の作業、薄い青は依頼。色は補助で、位置とラベルでも区別する。",
+    "line_semantics": "実線の矢印は依頼の開始と完了通知、縦の点線は依頼の完了時点、下端の矢印は時間の順を表す。",
+    "font_weight_rules": "見出し、例の名前、次の作業を太字、他を通常の太さにする。"
   },
   "open_questions": [],
   "explanation": {
     "reader_question": "呼び出し側は、依頼の完了を待ってから次の作業を始める？",
-    "understanding_gap": "同じ「依頼する」でも、次の作業へ進む条件が異なることが見えにくい。",
-    "visual_strategy": "二列に並べて各例の順序を示し、待つ段階と待たずに進む段階を対比する。間隔は所要時間を表さない。",
+    "understanding_gap": "同じ「依頼する」でも、次の作業が依頼の完了より後に始まるか、完了を待たずに重なって始まるかが見えにくい。",
+    "visual_strategy": "同じ時間軸と配置で二例を上下に並べ、待つ間の空きと、次の作業と依頼の帯の重なりで違いを示す。長さは所要時間を表さないと図中で断る。",
     "output_format": "svg",
     "source_basis": [
       {
@@ -114,35 +148,39 @@
     ],
     "claim_visual_map": [
       {
-        "claim": "同期の例では完了後に次の作業を始める。",
+        "claim": "同期の例では、完了を待った後に次の作業を始める。",
         "source_ids": [
           "p1"
         ],
         "element_ids": [
           "sync_request",
           "sync_wait",
-          "sync_next"
+          "sync_next",
+          "sync_job"
         ]
       },
       {
-        "claim": "非同期の例では待たずに次の作業を始め、作業中に通知を受け取る。",
+        "claim": "非同期の例では、完了を待たずに次の作業を始め、その作業中に完了通知を受け取る。",
         "source_ids": [
           "p2"
         ],
         "element_ids": [
           "async_request",
           "async_next",
+          "async_job",
           "async_notify"
         ]
       },
       {
-        "claim": "図の間隔は所要時間や速度差を表さない。",
+        "claim": "違いは次の作業を始めるタイミングであり、帯の長さは所要時間や速度を表さない。",
         "source_ids": [
           "p3"
         ],
         "element_ids": [
-          "sync_wait",
-          "async_next"
+          "sync_next",
+          "async_next",
+          "sync_job",
+          "async_job"
         ]
       }
     ]

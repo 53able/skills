@@ -1,4 +1,4 @@
-"""Render a local SVG or Mermaid diagram at publication and half width."""
+"""Render a local SVG or Mermaid diagram at publication and half width, and at half width without its text."""
 import argparse
 import base64
 import json
@@ -11,6 +11,7 @@ import struct
 import subprocess
 import tempfile
 import time
+from xml.dom import minidom
 import xml.etree.ElementTree as ET
 
 
@@ -24,6 +25,12 @@ OFFLINE = ["--proxy-server=127.0.0.1:9", "--proxy-bypass-list=<-loopback>"]
 MMDC_BROWSER_ERROR = re.compile(
     r"^(Error: )?(Failed to launch|Protocol error|Connection closed|Attempted to use detached)"
     r"|^(TargetCloseError|ProtocolError|ConnectionClosedError|TimeoutError)\b|^\[object Object\]$", re.M)
+# Hidden text keeps its place. HTML labels keep their boxes, and `color` may also paint borders.
+HIDE_TEXT = {
+    "text": "visibility:hidden!important",
+    "foreignObject": "-webkit-text-fill-color:transparent!important;-webkit-text-stroke-color:transparent!important;"
+                     "text-decoration:none!important;text-emphasis:none!important;text-shadow:none!important",
+}
 MEASURE = """
 const bytes = Uint8Array.from(atob("@IMAGE@"), c => c.charCodeAt(0));
 const source = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml");
@@ -179,6 +186,20 @@ def describe_text(size, copied):
     return text + (", text copied by use/pattern/marker not measured" if copied else "")
 
 
+def without_text(svg):
+    """Return a copy of the SVG that draws everything but its text."""
+    # Inline !important styles beat the diagram's own rules without adding elements that could shift them.
+    try:
+        with minidom.parse(str(svg)) as document:
+            for name, hide in HIDE_TEXT.items():
+                for box in document.getElementsByTagNameNS("*", name):
+                    for element in (box, *box.getElementsByTagName("*")):
+                        element.setAttribute("style", f"{element.getAttribute('style')};{hide}")
+            return document.toxml().encode("utf-8")
+    except RecursionError:  # minidom walks the tree recursively
+        raise ValueError("The diagram is nested too deeply. Use fewer nested groups") from None
+
+
 def screenshot(browser, work, image, target, page_width, drawn):
     """Draw the diagram at its size, centered on the page, and return the image size."""
     # Render as an image (no SVG scripts), padding what Chrome cannot make small enough.
@@ -234,12 +255,16 @@ def render(source, width):
             text = describe_text(*measured)
             size = screenshot(browser, work, image, work / name, page, drawn)
             sizes.append(f"{dest}/{name} {size[0]}x{size[1]} (scale {scale:.2f}, {text})")
+        # The last view is the half width one.
+        hidden = base64.b64encode(without_text(svg)).decode("ascii")
+        size = screenshot(browser, work, hidden, work / "notext.png", page, drawn)
+        sizes.append(f"{dest}/notext.png {size[0]}x{size[1]} (text hidden)")
         if dest.is_symlink():
             raise ValueError("Preview directory must not be a symlink")
         dest.mkdir(exist_ok=True)
         if svg != source:
             svg.replace(dest / "diagram.svg")
-        for name in ("full.png", "small.png"):
+        for name in ("full.png", "small.png", "notext.png"):
             (work / name).replace(dest / name)
         print(f"{Path(browser).name}: " + ", ".join(sizes))
 

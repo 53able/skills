@@ -1,4 +1,5 @@
 """Exercise the preview CLI. Browser integration runs when Chrome is available."""
+from concurrent.futures import ThreadPoolExecutor
 import http.server
 import importlib.util
 import os
@@ -49,6 +50,19 @@ def pixels(path):
         rows.append([tuple(line[i:i + 3]) for i in range(0, stride, step)])
         before = line
     return rows
+
+
+def render_all(folder, sources, width):
+    """Render each source in its own folder, a few at a time, and return (path, result) pairs."""
+    def one(item):
+        path = Path(folder) / str(item[0]) / "diagram.svg"
+        path.parent.mkdir()
+        path.write_text(item[1], encoding="utf-8")
+        return path, subprocess.run([sys.executable, str(SCRIPT), str(path), "--width", str(width)],
+                                    capture_output=True, text=True)
+
+    with ThreadPoolExecutor(4) as pool:
+        return list(pool.map(one, enumerate(sources)))
 
 
 class RenderTests(unittest.TestCase):
@@ -203,11 +217,10 @@ class RenderTests(unittest.TestCase):
              '<text y="50" font-size="20">a</text>', "20.000px, at least"),
             ('<script>document.body.textContent="x"</script><rect width="9" height="9"/>', "no text measured"),
         ]
-        for body, expected in cases:
+        results = render_all(self.source.parent, [
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">{body}</svg>' for body, _ in cases], 400)
+        for (body, expected), (_, result) in zip(cases, results):
             with self.subTest(body=body):
-                self.source.write_text(
-                    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">{body}</svg>', encoding="utf-8")
-                result = self.invoke("--width", "400")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(expected, result.stdout.split("small.png")[0])
 
@@ -256,7 +269,7 @@ class RenderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"(scale {w / 400:.2f}, no text measured)", result.stdout)
             self.assertIn(f"(scale {w / 800:.2f}, no text measured)", result.stdout)
-            for name, size in [("full.png", w), ("small.png", w // 2)]:
+            for name, size in [("full.png", w), ("small.png", w // 2), ("notext.png", w // 2)]:
                 png = (self.dest / name).read_bytes()
                 self.assertEqual(struct.unpack(">II", png[16:24]), (size, size // 2))
         self.assertEqual(self.source.read_bytes(), original)
@@ -272,10 +285,71 @@ class RenderTests(unittest.TestCase):
                     f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {box}"/>', encoding="utf-8")
                 result = self.invoke("--width", str(width))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                for name, size in (("full.png", full), ("small.png", small)):
+                for name, size in (("full.png", full), ("small.png", small), ("notext.png", small)):
                     png = (self.dest / name).read_bytes()
                     self.assertEqual(struct.unpack(">II", png[16:24]), size)
                     self.assertIn(f"{name} {size[0]}x{size[1]} ", result.stdout)
+
+    @unittest.skipUnless(BROWSER, "Chrome or Chromium required")
+    def test_only_text_is_hidden(self):
+        shapes = '<{0}rect x="9" y="9" width="150" height="80" fill="#fc0" stroke="#00f"/>'
+        label = ('<foreignObject x="200" y="20" width="150" height="80"><div xmlns="http://www.w3.org/1999/xhtml" '
+                 'style="height:60px;border:4px solid;color:#c00;background:#cfc">{}</div></foreignObject>')
+        styled = ('<style>text,tspan{visibility:visible!important;fill:#f00!important}'
+                  'rect:last-child{fill:#0f0}</style>')
+        cases = [  # (drawing with text, the same drawing without it, namespace prefix, after the root)
+            (shapes + '<text x="20" y="60" font-size="40">文字</text>', shapes, "", ""),
+            (shapes + '<text x="20" y="60" font-size="40" style="visibility:visible!important;fill:red">a'
+             '<tspan visibility="visible" style="visibility:visible!important">b</tspan></text>', shapes, "", ""),
+            (styled + '<g><text x="200" y="60" font-size="40">a<tspan>b</tspan></text></g>' + shapes,
+             styled + "<g/>" + shapes, "", ""),
+            (shapes + '<{0}text x="20" y="60" font-size="40">a</{0}text>', shapes, "s:", "<!-- </s:svg> -->"),
+            (shapes + label.format('<p style="margin:0;font-size:30px;color:#00f!important;'
+                                   '-webkit-text-fill-color:#00f!important"><u>文字</u></p>'),
+             shapes + label.format(""), "", ""),
+            (shapes + '<defs><text id="t" font-size="40">a</text></defs><use href="#t" x="20" y="60"/>',
+             shapes, "", ""),
+        ]
+        sources = []
+        for drawing, bare, prefix, after in cases:
+            colon = ":" + prefix[:-1] if prefix else ""
+            sources += [f'<{prefix}svg xmlns{colon}="http://www.w3.org/2000/svg" viewBox="0 0 400 200">'
+                        f"{body.replace('{0}', prefix)}</{prefix}svg>{after}" for body in (drawing, bare)]
+        results = render_all(self.source.parent, sources, 800)
+        for at, case in enumerate(cases):
+            with self.subTest(drawing=case[0]):
+                images = []
+                for source, (path, result) in zip(sources[2 * at:2 * at + 2], results[2 * at:2 * at + 2]):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("notext.png 400x200 (text hidden)", result.stdout)
+                    self.assertEqual(path.read_text(encoding="utf-8"), source)
+                    preview = path.with_suffix(".svg.preview")
+                    images.append([pixels(preview / name) for name in ("small.png", "notext.png")])
+                (small, notext), (expected, _) = images
+                self.assertTrue(notext == expected, "shapes changed or text remains")
+                self.assertTrue(small != notext, "the text was never drawn")
+
+    def test_deep_nesting_is_explained(self):
+        self.source.write_text('<svg xmlns="http://www.w3.org/2000/svg">' + "<g>" * 5000 + "</g>" * 5000 + "</svg>",
+                               encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            renderer.without_text(self.source)
+
+    @unittest.skipUnless(BROWSER, "Chrome or Chromium required")
+    def test_failed_text_free_image_keeps_the_previous_set(self):
+        self.assertEqual(self.invoke("--width", "800").returncode, 0)
+        before = {path.name: path.read_bytes() for path in self.dest.iterdir()}
+        self.assertEqual(set(before), {"full.png", "small.png", "notext.png"})
+        draw = renderer.screenshot
+
+        def fail(browser, work, image, target, *args):
+            if target.name == "notext.png":
+                raise renderer.BrowserError("x")
+            return draw(browser, work, image, target, *args)
+
+        with mock.patch.object(renderer, "screenshot", fail), self.assertRaises(renderer.BrowserError):
+            renderer.render(self.source, 600)
+        self.assertEqual({path.name: path.read_bytes() for path in self.dest.iterdir()}, before)
 
     def test_too_tall_says_what_to_do(self):
         self.source.write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 700"/>')
@@ -295,7 +369,7 @@ class RenderTests(unittest.TestCase):
         self.assertIn("small.png 400x", result.stdout)
         self.assertRegex(result.stdout, r"full\.png 800x\d+ \(scale 1\.0\d, smallest text [\d.]+px, at least 12px\)")  # never enlarged
         dest = self.source.with_suffix(".mmd.preview")
-        for name in ("diagram.svg", "full.png", "small.png"):
+        for name in ("diagram.svg", "full.png", "small.png", "notext.png"):
             self.assertGreater((dest / name).stat().st_size, 0)
         result = self.invoke("--width", "4096")
         self.assertEqual(result.returncode, 0, result.stderr)
